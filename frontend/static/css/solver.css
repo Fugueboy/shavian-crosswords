@@ -94,6 +94,11 @@ html { overscroll-behavior: none; }
   background: var(--accent);
   border-color: var(--accent);
 }
+/* Keep bars black on the active cell (the rule above would turn them brown) */
+.xw-cell.active.bar-top    { border-top-color: var(--ink); }
+.xw-cell.active.bar-right  { border-right-color: var(--ink); }
+.xw-cell.active.bar-bottom { border-bottom-color: var(--ink); }
+.xw-cell.active.bar-left   { border-left-color: var(--ink); }
 .xw-cell.active .cell-letter { color: white; }
 .xw-cell.active .cell-num    { color: rgba(255,255,255,0.7); }
 
