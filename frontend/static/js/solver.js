@@ -158,10 +158,20 @@ function buildMaps() {
 }
 
 // ── Grid rendering ────────────────────────────────────────────────────────────
+const isMobile = () => window.matchMedia('(max-width: 750px)').matches;
+
 function calcCellSize() {
   const panel = document.querySelector('.grid-panel');
-  const maxW  = (panel.clientWidth  - 32);
-  const maxH  = (panel.clientHeight - 32);
+  let maxW, maxH;
+  if (isMobile()) {
+    // Size from the width, capped so the grid leaves some room for clues.
+    // Height changes (phone keyboard) don't resize the grid; it scrolls instead.
+    maxW = panel.clientWidth - 8;
+    maxH = document.getElementById('solver-main').clientHeight * 0.8;
+  } else {
+    maxW = panel.clientWidth  - 32;
+    maxH = panel.clientHeight - 32;
+  }
   const byW   = Math.floor(maxW  / puzzle.width);
   const byH   = Math.floor(maxH  / puzzle.height);
   CELL_SIZE   = Math.max(24, Math.min(52, byW, byH));
@@ -275,7 +285,26 @@ function applyHighlights() {
   if (activeEl) {
     activeEl.classList.remove('in-word');
     activeEl.classList.add('active');
+    scrollWithin(document.querySelector('.grid-panel'), activeEl);
   }
+}
+
+// Scroll only `container` (never the page) so that `el` is fully visible.
+function scrollWithin(container, el, smooth = false, pad = 6) {
+  if (!container || !el) return;
+  const c = container.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  let dy = 0, dx = 0;
+  if (r.top < c.top + pad)             dy = r.top - (c.top + pad);
+  else if (r.bottom > c.bottom - pad)  dy = r.bottom - (c.bottom - pad);
+  if (r.left < c.left + pad)           dx = r.left - (c.left + pad);
+  else if (r.right > c.right - pad)    dx = r.right - (c.right - pad);
+  if (dx || dy) container.scrollBy({ top: dy, left: dx, behavior: smooth ? 'smooth' : 'auto' });
+}
+
+function ensureActiveVisible() {
+  if (!activeCell) return;
+  scrollWithin(document.querySelector('.grid-panel'), getCellEl(activeCell.x, activeCell.y));
 }
 
 // ── Clue list ─────────────────────────────────────────────────────────────────
@@ -322,9 +351,7 @@ function updateClueHighlight() {
   const li = document.querySelector(`.clue-item[data-wid="${wordId}"]`);
   if (li) {
     li.classList.add('active-clue');
-    if (window.innerWidth > 750) {
-      li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
+    scrollWithin(document.getElementById('clue-panel'), li, true);
   }
 }
 
@@ -508,14 +535,11 @@ _sink.setAttribute('autocomplete', 'off');
 _sink.setAttribute('autocorrect', 'off');
 _sink.setAttribute('autocapitalize', 'off');
 _sink.setAttribute('spellcheck', 'false');
-_sink.style.cssText = 'position:absolute;top:0;left:0;width:2px;height:2px;opacity:0.01;border:none;padding:0;margin:0;font-size:16px;z-index:-1;';
+_sink.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;border:none;padding:0;margin:0;font-size:16px;z-index:-1;';
 document.body.appendChild(_sink);
 
 function focusHiddenInput() {
-  const scrollY = window.scrollY;
-  _sink.style.top = scrollY + 'px';
   _sink.focus({ preventScroll: true });
-  setTimeout(() => window.scrollTo(0, scrollY), 50);
   _sink.value = '';
 }
 
@@ -713,15 +737,19 @@ function cycleKbLayout(dir) {
   buildKeyboard();
 }
 
+function setKeyboardVisible(show) {
+  document.getElementById('shavian-keyboard').hidden = !show;
+  // While the on-screen Shavian keyboard is up, stop the phone keyboard appearing too
+  _sink.inputMode = show ? 'none' : 'text';
+  if (show) _sink.blur();
+  requestAnimationFrame(ensureActiveVisible);
+}
 function toggleKeyboard() {
-  const kb = document.getElementById('shavian-keyboard');
-  kb.hidden = !kb.hidden;
+  setKeyboardVisible(document.getElementById('shavian-keyboard').hidden);
 }
 
 document.getElementById('btn-kb-toggle').addEventListener('click', toggleKeyboard);
-document.getElementById('kb-close').addEventListener('click', () => {
-  document.getElementById('shavian-keyboard').hidden = true;
-});
+document.getElementById('kb-close').addEventListener('click', () => setKeyboardVisible(false));
 document.getElementById('kb-layout-prev').addEventListener('click', () => cycleKbLayout(-1));
 document.getElementById('kb-layout-next').addEventListener('click', () => cycleKbLayout(1));
 document.getElementById('kb-rows').addEventListener('click', e => {
@@ -781,10 +809,17 @@ async function init() {
   renderGridState();
   updateBanner();
 
-  // Resize handler
+  // Resize handler. On mobile, height-only changes (phone keyboard opening)
+  // don't rebuild the grid; we just keep the active cell in view.
+  let lastWidth = window.innerWidth;
   window.addEventListener('resize', () => {
-    buildGrid();
-    renderGridState();
+    if (!isMobile() || window.innerWidth !== lastWidth) {
+      lastWidth = window.innerWidth;
+      buildGrid();
+      renderGridState();
+    } else {
+      requestAnimationFrame(ensureActiveVisible);
+    }
   });
 }
 
@@ -819,11 +854,20 @@ if (btnTimerReset) {
   });
 }
 
-// ── Mobile banner tap to show/hide clue panel ─────────────────────────────────
-const banner = document.getElementById('active-clue-banner');
-if (banner && window.matchMedia('(max-width: 750px)').matches) {
-  banner.addEventListener('click', () => {
-    banner.classList.toggle('expanded');
-    document.getElementById('clue-panel').classList.toggle('mobile-visible');
-  });
+// ── App-shell height ──────────────────────────────────────────────────────────
+// Keep the page exactly as tall as the visible area, so the header and toolbar
+// stay put when the phone keyboard opens, and undo any page scroll the browser
+// tries to do.
+function syncAppHeight() {
+  const vv = window.visualViewport;
+  const h  = vv ? vv.height : window.innerHeight;
+  document.body.style.setProperty('--app-h', `${Math.round(h)}px`);
+  if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+  requestAnimationFrame(ensureActiveVisible);
 }
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncAppHeight);
+  window.visualViewport.addEventListener('scroll', syncAppHeight);
+}
+window.addEventListener('resize', syncAppHeight);
+syncAppHeight();
